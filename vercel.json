@@ -1,0 +1,31 @@
+{
+  "name": "rafa-ai-gesture",
+  "version": 2,
+  "builds": [
+    {
+      "src": "index.html",
+      "use": "@vercel/static"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=*, microphone=*"
+        },
+        {
+          "key": "Feature-Policy",
+          "value": "camera 'self' https://rafa-ai-gesture.vercel.app"
+        }
+      ]
+    }
+  ]
+}

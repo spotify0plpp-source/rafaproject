@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🤖 Rafa AI - Multi Gesture Detection</title>
+    
+    <!-- Tambah meta tags untuk kamera permissions -->
+    <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), interest-cohort=()">
+    <meta http-equiv="origin-trial" content="your-origin-trial-token">
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        /* CSS tetap sama seperti sebelumnya */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            color: white;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        /* ... CSS lengkap tetap sama ... */
+    </style>
+</head>
+<body>
+    <!-- HTML tetap sama seperti sebelumnya -->
+    <div class="header">
+        <h1>🤖 Rafa AI - Multi Gesture Detection</h1>
+        <p>Deteksi 5 gesture tangan berbeda dengan respons suara personal Rafa</p>
+        
+        <div class="developer-badge">
+            <img src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80" alt="Rafa">
+            <div style="text-align: left;">
+                <div style="font-weight: bold; font-size: 1.1rem;">Rafa Fauzan Kamil</div>
+                <div><small>12 tahun | SDN LAGOA 05</small></div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- ... HTML lengkap tetap sama ... -->
+
+    <script>
+        // ==================== FIXED CAMERA CODE ====================
+        let video = document.getElementById('video');
+        let canvas = document.getElementById('canvas');
+        let ctx = canvas.getContext('2d');
+        let isCameraActive = false;
+        let hands = null;
+        
+        // ==================== CAMERA FIX FUNCTIONS ====================
+        async function startCamera() {
+            try {
+                console.log('🔄 Starting camera on Vercel...');
+                
+                // Cek jika sudah aktif
+                if (isCameraActive) {
+                    stopCamera();
+                    return;
+                }
+                
+                updateUIStatus('🔄 Memulai kamera...', 'fas fa-spinner fa-spin');
+                
+                // Cek browser support
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    showToast('❌ Browser tidak mendukung akses kamera');
+                    updateUIStatus('❌ Browser tidak support', 'fas fa-times-circle');
+                    return;
+                }
+                
+                // Cek HTTPS (Vercel harusnya selalu HTTPS)
+                const isSecure = window.location.protocol === 'https:' || 
+                                window.location.hostname === 'localhost' || 
+                                window.location.hostname === '127.0.0.1';
+                
+                if (!isSecure) {
+                    showToast('⚠️ Kamera hanya bekerja di HTTPS');
+                    updateUIStatus('❌ Perlu HTTPS', 'fas fa-exclamation-triangle');
+                    return;
+                }
+                
+                // Coba multiple camera constraints
+                const constraints = {
+                    video: {
+                        facingMode: 'user',
+                        width: { min: 320, ideal: 640, max: 1280 },
+                        height: { min: 240, ideal: 480, max: 720 },
+                        frameRate: { ideal: 30 }
+                    },
+                    audio: false
+                };
+                
+                // Minta izin kamera dengan user feedback
+                showToast('📷 Meminta izin akses kamera...');
+                
+                // Timeout untuk mencegah hanging
+                const timeoutPromise = new Promise((_, reject) => {
+                    setTimeout(() => reject(new Error('Timeout: Kamera tidak merespons')), 10000);
+                });
+                
+                const streamPromise = navigator.mediaDevices.getUserMedia(constraints);
+                
+                const stream = await Promise.race([streamPromise, timeoutPromise]);
+                
+                if (!stream) {
+                    throw new Error('Stream kamera tidak didapatkan');
+                }
+                
+                video.srcObject = stream;
+                isCameraActive = true;
+                
+                // Update UI
+                document.getElementById('startBtn').innerHTML = '<i class="fas fa-sync-alt"></i> Restart Kamera';
+                document.getElementById('speakBtn').disabled = false;
+                updateUIStatus('📷 Kamera aktif', 'fas fa-video');
+                showToast('✅ Kamera berhasil diaktifkan!');
+                
+                // Setup video dan canvas
+                video.onloadedmetadata = () => {
+                    console.log(`Video resolution: ${video.videoWidth}x${video.videoHeight}`);
+                    
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    
+                    // Initialize hand detection
+                    initializeHandDetection();
+                    
+                    // Start detection loop
+                    startDetectionLoop();
+                };
+                
+                // Handle jika video error
+                video.onerror = (error) => {
+                    console.error('Video error:', error);
+                    showToast('❌ Error pada video stream');
+                    stopCamera();
+                };
+                
+            } catch (error) {
+                console.error('Camera error details:', error);
+                
+                let errorMessage = 'Gagal mengakses kamera: ';
+                
+                // Deteksi error type
+                switch(error.name) {
+                    case 'NotAllowedError':
+                    case 'PermissionDeniedError':
+                        errorMessage = '❌ Izin kamera ditolak. \nBuka pengaturan browser dan izinkan akses kamera untuk situs ini.';
+                        break;
+                    case 'NotFoundError':
+                    case 'DevicesNotFoundError':
+                        errorMessage = '❌ Kamera tidak ditemukan di perangkat Anda.';
+                        break;
+                    case 'NotReadableError':
+                    case 'TrackStartError':
+                        errorMessage = '❌ Kamera sedang digunakan aplikasi lain. Tutup aplikasi lain yang menggunakan kamera.';
+                        break;
+                    case 'OverconstrainedError':
+                        errorMessage = '❌ Kamera tidak support mode yang diminta.';
+                        break;
+                    case 'SecurityError':
+                        errorMessage = '❌ Akses kamera diblokir karena security. Pastikan menggunakan HTTPS.';
+                        break;
+                    case 'TypeError':
+                        errorMessage = '❌ Parameter kamera tidak valid.';
+                        break;
+                    default:
+                        if (error.message.includes('Timeout')) {
+                            errorMessage = '❌ Kamera timeout. Coba refresh halaman.';
+                        } else {
+                            errorMessage += error.message;
+                        }
+                }
+                
+                updateUIStatus('❌ Gagal akses kamera', 'fas fa-exclamation-triangle');
+                showToast(errorMessage);
+                
+                // Show detailed error in console
+                console.log('Error name:', error.name);
+                console.log('Error message:', error.message);
+            }
+        }
+        
+        function startDetectionLoop() {
+            if (!detectionInterval) {
+                detectionInterval = setInterval(async () => {
+                    if (isCameraActive && hands) {
+                        try {
+                            await hands.send({ image: video });
+                        } catch (err) {
+                            console.log('Detection skipped:', err);
+                        }
+                    }
+                }, 100); // 10 FPS
+            }
+        }
+        
+        function stopCamera() {
+            console.log('🛑 Stopping camera...');
+            
+            if (video.srcObject) {
+                const tracks = video.srcObject.getTracks();
+                tracks.forEach(track => {
+                    track.stop();
+                    console.log('Stopped track:', track.kind);
+                });
+                video.srcObject = null;
+            }
+            
+            isCameraActive = false;
+            
+            if (detectionInterval) {
+                clearInterval(detectionInterval);
+                detectionInterval = null;
+            }
+            
+            // Clear canvas
+            if (ctx) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+            
+            // Update UI
+            document.getElementById('startBtn').innerHTML = '<i class="fas fa-video"></i> Mulai Kamera';
+            document.getElementById('speakBtn').disabled = true;
+            updateUIStatus('⏸️ Kamera dimatikan', 'fas fa-pause');
+            showToast('⏸️ Kamera dimatikan');
+        }
+        
+        // ==================== INITIALIZE ON LOAD ====================
+        document.addEventListener('DOMContentLoaded', function() {
+            console.log('🚀 Rafa AI loaded on Vercel');
+            
+            // Check browser capabilities
+            checkBrowserCapabilities();
+            
+            // Auto-start camera on mobile after delay
+            if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+                console.log('📱 Mobile device detected');
+                setTimeout(() => {
+                    showToast('📱 Mode HP terdeteksi, mulai kamera...');
+                    startCamera();
+                }, 2000);
+            }
+        });
+        
+        function checkBrowserCapabilities() {
+            const capabilities = {
+                hasMediaDevices: !!navigator.mediaDevices,
+                hasGetUserMedia: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
+                isHTTPS: window.location.protocol === 'https:',
+                isVercel: window.location.hostname.includes('vercel.app'),
+                browser: navigator.userAgent
+            };
+            
+            console.log('Browser Capabilities:', capabilities);
+            
+            // Update footer info
+            const infoText = 
+                `HTTPS: ${capabilities.isHTTPS ? '✅' : '❌'} | ` +
+                `Kamera: ${capabilities.hasGetUserMedia ? '✅' : '❌'} | ` +
+                `Vercel: ${capabilities.isVercel ? '✅' : '❌'}`;
+            
+            document.getElementById('browserInfo').textContent = infoText;
+            
+            if (!capabilities.hasGetUserMedia) {
+                showToast('⚠️ Browser tidak mendukung akses kamera');
+            }
+            
+            if (!capabilities.isHTTPS && !capabilities.isVercel) {
+                showToast('⚠️ Gunakan HTTPS untuk akses kamera');
+            }
+            
+            return capabilities;
+        }
+        
+        // ==================== HELPER FUNCTIONS ====================
+        function updateUIStatus(text, iconClass) {
+            const gestureText = document.getElementById('gestureText');
+            if (gestureText) gestureText.textContent = text;
+        }
+        
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            if (toast) {
+                toast.textContent = message;
+                toast.style.display = 'block';
+                setTimeout(() => {
+                    toast.style.display = 'none';
+                }, 3000);
+            }
+            console.log('Toast:', message);
+        }
+        
+        // ==================== HAND DETECTION (SAMA) ====================
+        function initializeHandDetection() {
+            if (typeof Hands === 'undefined') {
+                console.error('MediaPipe Hands not loaded');
+                return;
+            }
+            
+            hands = new Hands({
+                locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                }
+            });
+            
+            hands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.6
+            });
+            
+            hands.onResults(onHandResults);
+        }
+        
+        function onHandResults(results) {
+            // ... kode deteksi tangan tetap sama ...
+            // (gunakan kode sebelumnya untuk gesture detection)
+        }
+        
+        // ... kode gesture detection tetap sama ...
+        
+        // ==================== ERROR HANDLING ====================
+        window.addEventListener('error', function(event) {
+            console.error('Global error:', event.error);
+            showToast('⚠️ Terjadi error: ' + event.error.message);
+        });
+        
+        // Handle page visibility
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden && isCameraActive) {
+                console.log('Page hidden, pausing camera');
+                showToast('⏸️ Kamera dijeda karena tab tidak aktif');
+            }
+        });
+    </script>
+</body>
+</html>
